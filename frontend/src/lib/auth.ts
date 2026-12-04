@@ -3,6 +3,7 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { db } from "~/server/db";
 import { Polar } from "@polar-sh/sdk";
 import { env } from "~/env";
+import { hashPassword, verifyPassword } from "~/lib/password";
 import { grantOrderCredits } from "~/server/credits";
 import { ensurePolarCustomer } from "~/server/polar-customer";
 import {
@@ -24,6 +25,7 @@ export const auth = betterAuth({
   }),
   emailAndPassword: {
     enabled: true,
+    password: { hash: hashPassword, verify: verifyPassword },
   },
   databaseHooks: {
     user: {
