@@ -6,9 +6,8 @@ import { redirect } from "next/navigation";
 import { inngest } from "~/inngest/client";
 import { auth } from "~/lib/auth";
 import { db } from "~/server/db";
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { env } from "~/env";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { generateRequestSchema } from "~/lib/song-request";
+import { getPresignedUrl } from "~/server/s3";
 
 export interface GenerateRequest {
   prompt?: string;
@@ -25,13 +24,26 @@ export async function generateSong(generateRequest: GenerateRequest) {
 
   if (!session) redirect("/auth/sign-in");
 
-  await queueSong(generateRequest, 7.5, session.user.id);
-  await queueSong(generateRequest, 15, session.user.id);
+  const parsed = generateRequestSchema.safeParse(generateRequest);
+  if (!parsed.success) throw new Error("Invalid song request");
+
+  // Advisory: the credit is actually taken when generation starts. Checking
+  // here stops a user with no credits from queueing unlimited songs.
+  const user = await db.user.findUniqueOrThrow({
+    where: { id: session.user.id },
+    select: { credits: true },
+  });
+  if (user.credits < 1) throw new Error("Not enough credits");
+
+  await queueSong(parsed.data, 7.5, session.user.id);
+  await queueSong(parsed.data, 15, session.user.id);
 
   revalidatePath("/create");
 }
 
-export async function queueSong(
+// Not exported: every export of a "use server" file is a public endpoint,
+// and this one trusts the userId it is given.
+async function queueSong(
   generateRequest: GenerateRequest,
   guidanceScale: number,
   userId: string,
@@ -97,21 +109,3 @@ export async function getPlayUrl(songId: string) {
   return await getPresignedUrl(song.s3Key!);
 }
 
-export async function getPresignedUrl(key: string) {
-  const s3Client = new S3Client({
-    region: env.AWS_REGION,
-    credentials: {
-      accessKeyId: env.AWS_ACCESS_KEY_ID,
-      secretAccessKey: env.AWS_SECRET_ACCESS_KEY_ID,
-    },
-  });
-
-  const command = new GetObjectCommand({
-    Bucket: env.S3_BUCKET_NAME,
-    Key: key,
-  });
-
-  return await getSignedUrl(s3Client, command, {
-    expiresIn: 3600,
-  });
-}

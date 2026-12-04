@@ -3,6 +3,9 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { db } from "~/server/db";
 import { Polar } from "@polar-sh/sdk";
 import { env } from "~/env";
+import { hashPassword, verifyPassword } from "~/lib/password";
+import { grantOrderCredits } from "~/server/credits";
+import { ensurePolarCustomer } from "~/server/polar-customer";
 import {
   polar,
   checkout,
@@ -22,11 +25,21 @@ export const auth = betterAuth({
   }),
   emailAndPassword: {
     enabled: true,
+    password: { hash: hashPassword, verify: verifyPassword },
+  },
+  databaseHooks: {
+    user: {
+      create: {
+        // The Polar plugin's own sign-up hook throws when Polar is unreachable,
+        // after the user row is already written, which locks the email out.
+        after: (user) => ensurePolarCustomer(polarClient, user),
+      },
+    },
   },
   plugins: [
     polar({
       client: polarClient,
-      createCustomerOnSignUp: true,
+      createCustomerOnSignUp: false,
       use: [
         checkout({
           products: [
@@ -57,29 +70,10 @@ export const auth = betterAuth({
               throw new Error("No external customer id found.");
             }
 
-            const productId = order.data.productId;
-
-            let creditsToAdd = 0;
-
-            switch (productId) {
-              case "a209b547-608c-44e7-9178-4976a73c7135":
-                creditsToAdd = 10;
-                break;
-              case "11bce5cb-bfda-4c8f-afcc-4a512e2d7361":
-                creditsToAdd = 25;
-                break;
-              case "7ddf3794-111c-45ba-bd4c-36935d8ed81b":
-                creditsToAdd = 50;
-                break;
-            }
-
-            await db.user.update({
-              where: { id: externalCustomerId },
-              data: {
-                credits: {
-                  increment: creditsToAdd,
-                },
-              },
+            await grantOrderCredits({
+              orderId: order.data.id,
+              productId: order.data.productId,
+              userId: externalCustomerId,
             });
           },
         }),
