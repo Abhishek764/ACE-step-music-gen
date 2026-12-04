@@ -3,6 +3,7 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { db } from "~/server/db";
 import { Polar } from "@polar-sh/sdk";
 import { env } from "~/env";
+import { ensurePolarCustomer } from "~/server/polar-customer";
 import {
   polar,
   checkout,
@@ -23,10 +24,19 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
   },
+  databaseHooks: {
+    user: {
+      create: {
+        // The Polar plugin's own sign-up hook throws when Polar is unreachable,
+        // after the user row is already written, which locks the email out.
+        after: (user) => ensurePolarCustomer(polarClient, user),
+      },
+    },
+  },
   plugins: [
     polar({
       client: polarClient,
-      createCustomerOnSignUp: true,
+      createCustomerOnSignUp: false,
       use: [
         checkout({
           products: [
