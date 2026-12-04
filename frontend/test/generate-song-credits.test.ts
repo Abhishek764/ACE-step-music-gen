@@ -9,6 +9,7 @@ const userIds: string[] = [];
 let modalCalls = 0;
 let modalOk = true;
 let duringModalCall: (() => Promise<unknown>) | undefined;
+let modalCategories = ["Pop"];
 
 /**
  * Stand-in for the Modal endpoint. step.fetch() is executed by Inngest, so the
@@ -30,7 +31,7 @@ const modalStep = {
       body: JSON.stringify({
         s3_key: `${key}.wav`,
         cover_image_s3_key: `${key}.png`,
-        categories: ["Pop"],
+        categories: modalCategories,
       }),
     };
   },
@@ -82,6 +83,7 @@ describe("generate-song credits", () => {
     modalCalls = 0;
     modalOk = true;
     duringModalCall = undefined;
+    modalCategories = ["Pop"];
   });
   afterAll(async () => {
     await db.user.deleteMany({ where: { id: { in: userIds } } });
@@ -148,5 +150,43 @@ describe("generate-song credits", () => {
     expect(song.status).toBe("failed");
     expect(song.s3Key).toBeNull();
     expect(user.credits).toBe(5);
+  });
+
+  it("never leaves a processed song without its categories", async () => {
+    // Concurrent runs creating the same new category race on its unique name.
+    modalCategories = [`Genre ${randomUUID()}`];
+    const users = await Promise.all(
+      Array.from({ length: 10 }, () => userWithSongs(5, 1)),
+    );
+
+    const runAll = () =>
+      Promise.all(
+        users.map(async ({ userId, songs }) => {
+          const song = await db.song.findUniqueOrThrow({
+            where: { id: songs[0]!.id },
+          });
+          if (song.status === "processed") return;
+          await run(song.id, userId).catch(() => undefined);
+        }),
+      );
+
+    await runAll();
+    const songs = await db.song.findMany({
+      where: { userId: { in: users.map((u) => u.userId) } },
+      include: { categories: true },
+    });
+    for (const song of songs) {
+      if (song.status === "processed") expect(song.categories).toHaveLength(1);
+      else expect(song.status).toBe("processing"); // left for Inngest to retry
+    }
+
+    // Inngest retries failed steps; a retry must finish the job.
+    await runAll();
+    const after = await db.song.findMany({
+      where: { userId: { in: users.map((u) => u.userId) } },
+      include: { categories: true },
+    });
+    expect(after.map((s) => s.status)).toEqual(Array(10).fill("processed"));
+    expect(after.every((s) => s.categories.length === 1)).toBe(true);
   });
 });

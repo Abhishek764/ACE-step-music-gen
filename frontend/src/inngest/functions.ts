@@ -127,20 +127,22 @@ export const generateSong = inngest.createFunction(
         categories: string[];
       };
 
-      // Only a song still waiting on this run. If the stale-song sweep already
-      // failed and refunded it, keep that outcome.
-      const saved = await db.song.updateMany({
-        where: { id: songId, status: "processing" },
-        data: {
-          s3Key: responseData.s3_key,
-          thumbnailS3Key: responseData.cover_image_s3_key,
-          status: "processed",
-        },
-      });
-      if (saved.count === 0) return;
+      // One transaction, so a failure (such as two runs creating the same new
+      // category at once) rolls the status back and the step retry redoes it.
+      await db.$transaction(async (tx) => {
+        // Only a song still waiting on this run. If the stale-song sweep
+        // already failed and refunded it, keep that outcome.
+        const saved = await tx.song.updateMany({
+          where: { id: songId, status: "processing" },
+          data: {
+            s3Key: responseData.s3_key,
+            thumbnailS3Key: responseData.cover_image_s3_key,
+            status: "processed",
+          },
+        });
+        if (saved.count === 0 || responseData.categories.length === 0) return;
 
-      if (responseData.categories.length > 0) {
-        await db.song.update({
+        await tx.song.update({
           where: { id: songId },
           data: {
             categories: {
@@ -151,7 +153,7 @@ export const generateSong = inngest.createFunction(
             },
           },
         });
-      }
+      });
     });
   },
 );
