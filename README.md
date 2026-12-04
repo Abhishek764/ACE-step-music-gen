@@ -94,6 +94,28 @@ cd frontend
 npx inngest-cli@latest dev
 ```
 
+### Database changes
+
+The schema includes a `CreditPurchase` table that makes Polar webhooks idempotent. Apply it before deploying:
+
+```bash
+cd frontend
+npm run db:push
+```
+
+### Tests
+
+Integration tests run against a disposable Postgres database, never your real one:
+
+```bash
+cd frontend
+createdb musicgen_test   # or any empty Postgres database
+DATABASE_URL=postgresql://localhost/musicgen_test npx prisma db push
+TEST_DATABASE_URL=postgresql://localhost/musicgen_test npm test
+```
+
+They cover sign-up during a Polar outage, webhook redelivery, credit races, request validation, stale-song recovery, password hashing and the list of exposed server actions.
+
 ## AWS Setup
 
 Policy for frontend user:
