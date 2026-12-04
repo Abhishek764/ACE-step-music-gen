@@ -57,30 +57,24 @@ export async function toggleLikeSong(songId: string) {
 
   if (!session) redirect("/auth/sign-in");
 
-  const existingLike = await db.like.findUnique({
+  // Only songs the user can see: published ones, or their own.
+  await db.song.findFirstOrThrow({
     where: {
-      userId_songId: {
-        userId: session.user.id,
-        songId,
-      },
+      id: songId,
+      OR: [{ published: true }, { userId: session.user.id }],
     },
+    select: { id: true },
   });
 
-  if (existingLike) {
-    await db.like.delete({
-      where: {
-        userId_songId: {
-          userId: session.user.id,
-          songId,
-        },
-      },
-    });
-  } else {
-    await db.like.create({
-      data: {
-        userId: session.user.id,
-        songId,
-      },
+  // Delete-then-insert without a read first, so concurrent toggles cannot
+  // collide on the (userId, songId) primary key.
+  const removed = await db.like.deleteMany({
+    where: { userId: session.user.id, songId },
+  });
+  if (removed.count === 0) {
+    await db.like.createMany({
+      data: [{ userId: session.user.id, songId }],
+      skipDuplicates: true,
     });
   }
 
