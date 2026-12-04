@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { inngest } from "~/inngest/client";
 import { auth } from "~/lib/auth";
 import { db } from "~/server/db";
+import { generateRequestSchema } from "~/lib/song-request";
 import { getPresignedUrl } from "~/server/s3";
 
 export interface GenerateRequest {
@@ -23,8 +24,19 @@ export async function generateSong(generateRequest: GenerateRequest) {
 
   if (!session) redirect("/auth/sign-in");
 
-  await queueSong(generateRequest, 7.5, session.user.id);
-  await queueSong(generateRequest, 15, session.user.id);
+  const parsed = generateRequestSchema.safeParse(generateRequest);
+  if (!parsed.success) throw new Error("Invalid song request");
+
+  // Advisory: the credit is actually taken when generation starts. Checking
+  // here stops a user with no credits from queueing unlimited songs.
+  const user = await db.user.findUniqueOrThrow({
+    where: { id: session.user.id },
+    select: { credits: true },
+  });
+  if (user.credits < 1) throw new Error("Not enough credits");
+
+  await queueSong(parsed.data, 7.5, session.user.id);
+  await queueSong(parsed.data, 15, session.user.id);
 
   revalidatePath("/create");
 }

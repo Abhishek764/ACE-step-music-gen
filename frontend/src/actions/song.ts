@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "~/lib/auth";
+import { songTitleSchema } from "~/lib/song-request";
 import { db } from "~/server/db";
 
 export async function setPublishedStatus(songId: string, published: boolean) {
@@ -33,13 +34,16 @@ export async function renameSong(songId: string, newTitle: string) {
 
   if (!session) redirect("/auth/sign-in");
 
+  const title = songTitleSchema.safeParse(newTitle);
+  if (!title.success) throw new Error("Invalid title");
+
   await db.song.update({
     where: {
       id: songId,
       userId: session.user.id,
     },
     data: {
-      title: newTitle,
+      title: title.data,
     },
   });
 
