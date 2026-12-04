@@ -3,11 +3,12 @@ import { InngestTestEngine } from "@inngest/test";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { generateSong } from "~/inngest/functions";
 import { db } from "~/server/db";
-import { reserveCreditForSong } from "~/server/song-credits";
+import { failSongAndRefund, reserveCreditForSong } from "~/server/song-credits";
 
 const userIds: string[] = [];
 let modalCalls = 0;
 let modalOk = true;
+let duringModalCall: (() => Promise<unknown>) | undefined;
 
 /**
  * Stand-in for the Modal endpoint. step.fetch() is executed by Inngest, so the
@@ -17,6 +18,7 @@ const modalStep = {
   id: "step.fetch: 127.0.0.1",
   handler: async () => {
     modalCalls++;
+    await duringModalCall?.();
     await new Promise((resolve) => setTimeout(resolve, 50));
     if (!modalOk) {
       return { status_code: 500, headers: {}, body: "GPU error" };
@@ -79,6 +81,7 @@ describe("generate-song credits", () => {
   beforeEach(() => {
     modalCalls = 0;
     modalOk = true;
+    duringModalCall = undefined;
   });
   afterAll(async () => {
     await db.user.deleteMany({ where: { id: { in: userIds } } });
@@ -130,5 +133,20 @@ describe("generate-song credits", () => {
 
     const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
     expect(user.credits).toBe(4);
+  });
+
+  it("keeps a song failed when its result arrives after the stale sweep", async () => {
+    const { userId, songs } = await userWithSongs(5, 1);
+    const songId = songs[0]!.id;
+    // The sweep gives up on the song while the GPU call is still running.
+    duringModalCall = () => failSongAndRefund(songId);
+
+    await run(songId, userId);
+
+    const song = await db.song.findUniqueOrThrow({ where: { id: songId } });
+    const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(song.status).toBe("failed");
+    expect(song.s3Key).toBeNull();
+    expect(user.credits).toBe(5);
   });
 });

@@ -1,5 +1,6 @@
 import { db } from "~/server/db";
 import { failSongAndRefund, reserveCreditForSong } from "~/server/song-credits";
+import { failStaleSongs } from "~/server/stale-songs";
 import { inngest } from "./client";
 import { env } from "~/env";
 
@@ -126,16 +127,17 @@ export const generateSong = inngest.createFunction(
         categories: string[];
       };
 
-      await db.song.update({
-        where: {
-          id: songId,
-        },
+      // Only a song still waiting on this run. If the stale-song sweep already
+      // failed and refunded it, keep that outcome.
+      const saved = await db.song.updateMany({
+        where: { id: songId, status: "processing" },
         data: {
           s3Key: responseData.s3_key,
           thumbnailS3Key: responseData.cover_image_s3_key,
           status: "processed",
         },
       });
+      if (saved.count === 0) return;
 
       if (responseData.categories.length > 0) {
         await db.song.update({
@@ -152,4 +154,11 @@ export const generateSong = inngest.createFunction(
       }
     });
   },
+);
+
+export const failStaleSongsJob = inngest.createFunction(
+  { id: "fail-stale-songs" },
+  { cron: "*/10 * * * *" },
+  async ({ step }) =>
+    step.run("fail-stale-songs", () => failStaleSongs(new Date())),
 );
