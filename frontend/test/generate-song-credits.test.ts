@@ -1,0 +1,134 @@
+import { randomUUID } from "node:crypto";
+import { InngestTestEngine } from "@inngest/test";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { generateSong } from "~/inngest/functions";
+import { db } from "~/server/db";
+import { reserveCreditForSong } from "~/server/song-credits";
+
+const userIds: string[] = [];
+let modalCalls = 0;
+let modalOk = true;
+
+/**
+ * Stand-in for the Modal endpoint. step.fetch() is executed by Inngest, so the
+ * test engine needs the gateway step mocked by its id.
+ */
+const modalStep = {
+  id: "step.fetch: 127.0.0.1",
+  handler: async () => {
+    modalCalls++;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!modalOk) {
+      return { status_code: 500, headers: {}, body: "GPU error" };
+    }
+    const key = randomUUID();
+    return {
+      status_code: 200,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        s3_key: `${key}.wav`,
+        cover_image_s3_key: `${key}.png`,
+        categories: ["Pop"],
+      }),
+    };
+  },
+};
+
+async function userWithSongs(credits: number, songCount: number) {
+  const userId = randomUUID();
+  userIds.push(userId);
+  const now = new Date();
+  await db.user.create({
+    data: {
+      id: userId,
+      name: "Credit Test",
+      email: `credits-${userId}@test.local`,
+      emailVerified: false,
+      createdAt: now,
+      updatedAt: now,
+      credits,
+    },
+  });
+  const songs = [];
+  for (let i = 0; i < songCount; i++) {
+    songs.push(
+      await db.song.create({
+        data: {
+          userId,
+          title: `Song ${i}`,
+          fullDescribedSong: `a calm piano piece number ${i}`,
+          guidanceScale: i % 2 ? 15 : 7.5,
+          audioDuration: 180,
+        },
+      }),
+    );
+  }
+  return { userId, songs };
+}
+
+function run(songId: string, userId: string) {
+  const engine = new InngestTestEngine({
+    function: generateSong,
+    events: [{ name: "generate-song-event", data: { songId, userId } }],
+    steps: [modalStep],
+  });
+  return engine.execute();
+}
+
+describe("generate-song credits", () => {
+  beforeEach(() => {
+    modalCalls = 0;
+    modalOk = true;
+  });
+  afterAll(async () => {
+    await db.user.deleteMany({ where: { id: { in: userIds } } });
+  });
+
+  it("generates only one song when two runs race for the last credit", async () => {
+    const { userId, songs } = await userWithSongs(1, 2);
+
+    await Promise.all(songs.map((song) => run(song.id, userId)));
+
+    const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+    const statuses = (
+      await db.song.findMany({ where: { userId }, select: { status: true } })
+    )
+      .map((s) => s.status)
+      .sort();
+
+    expect(user.credits).toBe(0);
+    expect(statuses).toEqual(["no credits", "processed"]);
+    expect(modalCalls).toBe(1);
+  });
+
+  it("charges one credit per successful song", async () => {
+    const { userId, songs } = await userWithSongs(5, 2);
+
+    await Promise.all(songs.map((song) => run(song.id, userId)));
+
+    const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(user.credits).toBe(3);
+  });
+
+  it("does not charge when generation fails", async () => {
+    modalOk = false;
+    const { userId, songs } = await userWithSongs(5, 1);
+
+    await run(songs[0]!.id, userId);
+
+    const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+    const song = await db.song.findUniqueOrThrow({ where: { id: songs[0]!.id } });
+    expect(song.status).toBe("failed");
+    expect(user.credits).toBe(5);
+  });
+
+  it("charges once when the reserve step is retried after a lost response", async () => {
+    const { userId, songs } = await userWithSongs(5, 1);
+
+    expect(await reserveCreditForSong(songs[0]!.id)).toBe(true);
+    expect(await reserveCreditForSong(songs[0]!.id)).toBe(true);
+
+    const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(user.credits).toBe(4);
+  });
+});
