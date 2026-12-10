@@ -23,6 +23,7 @@ model User {
   credits       Int @default(100)
   likes Like[]
   songs Song[]
+  creditPurchases CreditPurchase[]
 
   @@unique([email])
   @@map("user")
@@ -64,6 +65,20 @@ model Like {
   songId String
 
   @@id([userId, songId])
+}
+
+// One row per paid Polar order. The primary key makes crediting idempotent:
+// Polar redelivers webhooks after timeouts and errors.
+model CreditPurchase {
+  orderId   String   @id
+  productId String
+  credits   Int
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String
+
+  @@index([userId])
 }
 
 model Category {

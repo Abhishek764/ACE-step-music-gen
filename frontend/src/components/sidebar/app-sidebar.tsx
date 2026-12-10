@@ -1,5 +1,3 @@
-"use server";
-
 import { UserButton } from "@daveyplate/better-auth-ui";
 import {
   Sidebar,
