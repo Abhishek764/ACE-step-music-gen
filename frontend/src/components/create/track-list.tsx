@@ -186,6 +186,7 @@ export function TrackList({ tracks }: { tracks: Track[] }) {
                           <img
                             className="h-full w-full object-cover"
                             src={track.thumbnailUrl}
+                            alt={`${track.title} cover art`}
                           />
                         ) : (
                           <div className="bg-muted flex h-full w-full items-center justify-center">

@@ -29,6 +29,8 @@ export default tseslint.config(
         { argsIgnorePattern: "^_" },
       ],
       "@typescript-eslint/require-await": "off",
+      // Covers and audio are served from presigned storage URLs, so next/image adds nothing
+      "@next/next/no-img-element": "off",
       "@typescript-eslint/no-misused-promises": [
         "error",
         { checksVoidReturn: { attributes: false } },

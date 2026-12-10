@@ -46,3 +46,17 @@ backend/*.env
 backend/.env
 backend/.modal*
 backend/brca1_analysis_plot.png
+
+# Local notes and stale deploy configs (may contain secrets)
+analysis_results.md
+render
+render.yaml
+
+# Vercel
+.vercel/
+frontend/.vercel/
+
+# Env files
+.env
+.env.*
+!.env.example

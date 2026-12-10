@@ -58,6 +58,7 @@ export function SongCard({ song }: { song: SongWithRelation }) {
             <img
               className="h-full w-full object-cover object-center"
               src={song.thumbnailUrl}
+              alt={`${song.title} cover art`}
             />
           ) : (
             <div className="bg-muted flex h-full w-full items-center justify-center">

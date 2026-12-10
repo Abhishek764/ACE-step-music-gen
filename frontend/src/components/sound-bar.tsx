@@ -122,6 +122,7 @@ export default function SoundBar() {
                   <img
                     className="h-full w-full rounded-md object-cover"
                     src={track.artwork}
+                    alt={`${track.title} cover art`}
                   />
                 ) : (
                   <Music className="h-4 w-4 text-white" />

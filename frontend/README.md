@@ -1,29 +1,21 @@
-# Create T3 App
+# Frontend
 
-This is a [T3 Stack](https://create.t3.gg/) project bootstrapped with `create-t3-app`.
+Next.js 15 app for the AI Music Generation SaaS. It handles auth, the creation UI, the community feed, credits and payments, and the Inngest queue worker. See the [root README](../README.md) for the full setup.
 
-## What's next? How do I make an app with this?
+## Scripts
 
-We try to keep this project as simple as possible, so you can start with just the scaffolding we set up for you, and add additional things later when they become necessary.
+| Command | What it does |
+|---|---|
+| `npm run dev` | Start the dev server (Turbopack) on :3000 |
+| `npm run build` / `npm start` | Production build and serve |
+| `npm run check` | Lint and typecheck |
+| `npm run db:push` | Sync `prisma/schema.prisma` to the database |
+| `npm run db:studio` | Open Prisma Studio |
+| `npx inngest-cli@latest dev` | Local Inngest dev server (run alongside `dev`, with `INNGEST_DEV=1`) |
 
-If you are not familiar with the different technologies used in this project, please refer to the respective docs. If you still are in the wind, please join our [Discord](https://t3.gg/discord) and ask for help.
+## Key files
 
-- [Next.js](https://nextjs.org)
-- [NextAuth.js](https://next-auth.js.org)
-- [Prisma](https://prisma.io)
-- [Drizzle](https://orm.drizzle.team)
-- [Tailwind CSS](https://tailwindcss.com)
-- [tRPC](https://trpc.io)
-
-## Learn More
-
-To learn more about the [T3 Stack](https://create.t3.gg/), take a look at the following resources:
-
-- [Documentation](https://create.t3.gg/)
-- [Learn the T3 Stack](https://create.t3.gg/en/faq#what-learning-resources-are-currently-available) — Check out these awesome tutorials
-
-You can check out the [create-t3-app GitHub repository](https://github.com/t3-oss/create-t3-app) — your feedback and contributions are welcome!
-
-## How do I deploy this?
-
-Follow our deployment guides for [Vercel](https://create.t3.gg/en/deployment/vercel), [Netlify](https://create.t3.gg/en/deployment/netlify) and [Docker](https://create.t3.gg/en/deployment/docker) for more information.
+- `src/actions/generation.ts`: queues songs and presigns playback URLs
+- `src/inngest/functions.ts`: background job that calls Modal and stores results
+- `src/lib/auth.ts`: Better Auth with the Polar checkout, portal and webhooks
+- `src/env.js`: validated environment schema (copy `.env.example` to `.env.local`)

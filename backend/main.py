@@ -12,24 +12,19 @@ from prompts import LYRICS_GENERATOR_PROMPT, PROMPT_GENERATOR_PROMPT
 
 app = modal.App("music-generator")
 
-# image = (
-#     modal.Image.debian_slim()
-#     .apt_install("git")
-#     .pip_install_from_requirements("requirements.txt")
-#     .run_commands(["git clone https://github.com/ace-step/ACE-Step.git /tmp/ACE-Step", "cd /tmp/ACE-Step && pip install ."])
-#     .env({"HF_HOME": "/.cache/huggingface"})
-#     .add_local_python_source("prompts")
-# )
-
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .apt_install("git")
+    .apt_install("git", "ffmpeg", "libsndfile1")
     .pip_install_from_requirements("requirements.txt")
-    .run_commands([
-        "git clone https://github.com/ace-step/ACE-Step.git /tmp/ACE-Step",
-        "cd /tmp/ACE-Step && pip install --no-deps .",
-    ])
-    .env({"HF_HOME": "/.cache/huggingface"})
+    # Install the vendored ACE-Step package; its deps are pinned in requirements.txt
+    .add_local_dir(
+        "ACE-Step",
+        "/root/ACE-Step",
+        copy=True,
+        ignore=["assets", "zh_lora_dataset", "examples", "data", "*.ipynb", ".git"],
+    )
+    .run_commands("pip install --no-deps /root/ACE-Step")
+    .env({"HF_HOME": "/.cache/huggingface", "HF_HUB_ENABLE_HF_TRANSFER": "1"})
     .add_local_python_source("prompts")
 )
 
@@ -37,7 +32,22 @@ model_volume = modal.Volume.from_name(
     "ace-step-models", create_if_missing=True)
 hf_volume = modal.Volume.from_name("qwen-hf-cache", create_if_missing=True)
 
+ACE_STEP_REPO = "ACE-Step/ACE-Step-v1-3.5B"
+LLM_MODEL_ID = "Qwen/Qwen2-7B-Instruct"
+IMAGE_MODEL_ID = "stabilityai/sdxl-turbo"
+
 music_gen_secrets = modal.Secret.from_name("music-gen-secret")
+
+
+
+def make_s3_client():
+    import boto3
+    endpoint = os.environ.get("S3_ENDPOINT_URL") or None
+    return boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        region_name=os.environ.get("AWS_REGION", "us-east-1"),
+    )
 
 
 class AudioGenerationBase(BaseModel):
@@ -77,7 +87,8 @@ class GenerateMusicResponse(BaseModel):
     gpu="L40S",
     volumes={"/models": model_volume, "/.cache/huggingface": hf_volume},
     secrets=[music_gen_secrets],
-    scaledown_window=15
+    timeout=900,
+    scaledown_window=60,
 )
 class MusicGenServer:
     @modal.enter()
@@ -97,19 +108,18 @@ class MusicGenServer:
         )
 
         # Large Language Model
-        model_id = "Qwen/Qwen2-7B-Instruct"
+        model_id = LLM_MODEL_ID
         self.tokenizer = AutoTokenizer.from_pretrained(model_id)
 
         self.llm_model = AutoModelForCausalLM.from_pretrained(
             model_id,
             torch_dtype="auto",
-            device_map="auto",
-            cache_dir="/.cache/huggingface"
+            device_map="auto"
         )
 
         # Stable Diffusion Model (thumbnails)
         self.image_pipe = AutoPipelineForText2Image.from_pretrained(
-            "stabilityai/sdxl-turbo", torch_dtype=torch.float16, variant="fp16", cache_dir="/.cache/huggingface")
+            IMAGE_MODEL_ID, torch_dtype=torch.float16, variant="fp16")
         self.image_pipe.to("cuda")
 
     def prompt_qwen(self, question: str):
@@ -175,8 +185,7 @@ class MusicGenServer:
         print(f"Generated lyrics: \n{final_lyrics}")
         print(f"Prompt: \n{prompt}")
 
-        import boto3
-        s3_client = boto3.client("s3")
+        s3_client = make_s3_client()
         bucket_name = os.environ["S3_BUCKET_NAME"]
 
         output_dir = "/tmp/outputs"
@@ -282,7 +291,10 @@ def main():
 
     payload = request_data.model_dump()
 
-    response = requests.post(endpoint_url, json=payload)
+    response = requests.post(endpoint_url, json=payload, headers={
+        "Modal-Key": os.environ["MODAL_KEY"],
+        "Modal-Secret": os.environ["MODAL_SECRET"],
+    }, timeout=1200)
     response.raise_for_status()
     result = GenerateMusicResponseS3(**response.json())
 
